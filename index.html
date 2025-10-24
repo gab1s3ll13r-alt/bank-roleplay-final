@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Banque RP</title>
+
+    <!-- Scripts Firebase v8 (compatibilité maximale) -->
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background-color: #f0f2f5; margin: 0; padding: 20px; display: flex; align-items: center; justify-content: center; min-height: 100vh; flex-direction: column; }
+        .container { background-color: #fff; padding: 30px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); width: 100%; max-width: 400px; text-align: center; margin-bottom: 20px; }
+        .hidden { display: none; }
+        h1, h2, h3 { color: #1c1e21; }
+        input[type="email"], input[type="password"], input[type="text"], input[type="number"] { width: calc(100% - 22px); padding: 10px; margin-bottom: 15px; border: 1px solid #dddfe2; border-radius: 6px; font-size: 16px; }
+        button { background-color: #1877f2; color: white; border: none; padding: 12px 20px; border-radius: 6px; font-size: 16px; font-weight: bold; cursor: pointer; width: 100%; margin-top: 5px; }
+        button:disabled { background-color: #9cb4d8; cursor: not-allowed; }
+        button.secondary { background-color: #e4e6eb; color: #4b4f56; }
+        button.danger { background-color: #fa3e3e; }
+        .error { color: #fa3e3e; font-size: 14px; min-height: 20px; }
+        .success { color: #42b72a; }
+        .card { border: 1px solid #dddfe2; border-radius: 8px; padding: 20px; margin-top: 20px; }
+        .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        .header h2 { border: none; margin: 0; }
+        .header button { width: auto; }
+        .balance h1 { font-size: 40px; color: #1877f2; margin: 0; }
+        #tpe-ui-card { background-color: #4a4a4a; color: white; padding: 20px; border-radius: 12px; }
+        #tpe-display { background-color: #c8e6c9; color: #333; font-size: 36px; font-weight: bold; padding: 15px; border-radius: 8px; margin-bottom: 20px; text-align: right; min-height: 50px; }
+        .numpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+        .numpad button { background-color: #6c757d; font-size: 24px; padding: 20px; height: 80px; }
+        .numpad button.action { background-color: #ffc107; color: #333; }
+        /* Styles pour le panneau admin */
+        #admin-screen { max-width: 800px; }
+        #accounts-list { list-style: none; padding: 0; text-align: left; max-height: 300px; overflow-y: auto; border: 1px solid #ddd; border-radius: 6px; margin-top: 15px;}
+        #accounts-list li { padding: 10px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;}
+        #accounts-list li:last-child { border-bottom: none; }
+        #accounts-list code { background-color: #f0f2f5; padding: 2px 5px; border-radius: 4px; font-size: 12px; word-break: break-all; }
+        #accounts-list .solde { font-weight: bold; color: #1877f2; }
+    </style>
+</head>
+<body>
+
+    <div id="loading-screen" class="container"><p>Chargement...</p></div>
+    <div id="selection-screen" class="container hidden"><h1>Bienvenue</h1><button id="goto-user-login-btn">Accès Compte</button><p style="margin:15px 0;">ou</p><button id="goto-tpe-login-btn" class="secondary">Accès TPE</button></div>
+    <div id="user-login-screen" class="container hidden"><button id="back-to-selection-from-user-btn" style="width:auto;margin-bottom:20px;">← Retour</button><h2>Accès Compte</h2><input type="email" id="email" placeholder="Email"><input type="password" id="password" placeholder="Mot de passe"><button id="login-btn">Se connecter / S'inscrire</button><p id="error-message" class="error"></p></div>
+    <div id="tpe-login-screen" class="container hidden"><button id="back-to-selection-from-tpe-btn" style="width:auto;margin-bottom:20px;">← Retour</button><h2>Accès TPE</h2><input type="text" id="tpe-id" placeholder="ID du terminal (ex: gabin)"><button id="tpe-login-btn">Connexion TPE</button><p id="tpe-login-error" class="error"></p></div>
+    
+    <!-- Écran Principal de l'utilisateur -->
+    <div id="user-app-screen" class="container hidden" style="max-width:500px;">
+        <div class="header"><h2>Mon Compte</h2><button id="logout-btn">Déconnexion</button></div>
+        <div class="card"><div class="balance"><h3>Solde</h3><h1 id="solde">--</h1></div><p>UID: <code id="user-uid">...</code></p></div>
+        <div class="card"><h3>Virement</h3><input type="text" id="transfer-recipient-uid" placeholder="UID du destinataire"><input type="number" id="transfer-amount" placeholder="Montant"><button id="transfer-btn">Envoyer</button><p id="transfer-status"></p></div>
+        <button id="goto-admin-btn" class="danger hidden">Accès Administrateur</button>
+    </div>
+
+    <!-- Écran TPE -->
+    <div id="tpe-app-screen" class="container hidden">
+         <div class="header"><h2 id="tpe-app-title">TPE : ...</h2><button id="tpe-logout-btn">Quitter</button></div>
+        <div id="tpe-ui-card">
+            <div id="tpe-amount-step"><h3>Montant</h3><div id="tpe-display">0</div><div class="numpad"><button>1</button><button>2</button><button>3</button><button>4</button><button>5</button><button>6</button><button>7</button><button>8</button><button>9</button><button class="action">C</button><button>0</button><button>.</button></div><button id="tpe-validate-amount-btn">Valider</button></div>
+            <div id="tpe-customer-step" class="hidden"><button id="tpe-back-to-amount-btn" style="width:auto;margin-bottom:15px;">← Retour</button><h3>Débiter le client</h3><p>Montant : <strong id="tpe-confirm-amount">0.00</strong>€</p><input type="text" id="tpe-customer-uid" placeholder="UID du client"><button id="tpe-charge-btn">Confirmer le débit</button><p id="tpe-charge-status"></p></div>
+        </div>
+    </div>
+
+    <!-- NOUVEL Écran Administrateur -->
+    <div id="admin-screen" class="container hidden">
+        <div class="header"><h2>Panneau Administrateur</h2><button id="back-to-user-app-btn">← Retour</button></div>
+        <div class="card">
+            <h3>Radar des Comptes</h3>
+            <ul id="accounts-list"><p>Chargement...</p></ul>
+        </div>
+        <div class="card">
+            <h3>Contrôle des soldes</h3>
+            <input type="text" id="admin-target-uid" placeholder="UID de l'utilisateur"><input type="number" id="admin-amount" placeholder="Montant">
+            <div style="display:flex;gap:10px;margin-top:10px;">
+                <button id="admin-add-btn" style="background-color:#42b72a;">+ Ajouter</button>
+                <button id="admin-remove-btn" class="danger">- Retirer</button>
+            </div><p id="admin-status"></p>
+        </div>
+    </div>
+
+    <script>
+    document.addEventListener('DOMContentLoaded', () => {
+        // --- CONFIG & DB ---
+        firebase.initializeApp({
+            apiKey: "AIzaSyCy1Vx8KZnZioFrDITQdp6zvILyr0Joj3U",
+            authDomain: "banque-roleplay.firebaseapp.com",
+            databaseURL: "https://banque-roleplay-default-rtdb.europe-west1.firebasedatabase.app",
+            projectId: "banque-roleplay"
+        });
+        const auth = firebase.auth(), db = firebase.database();
+
+        // --- REFERENCES & VARIABLES GLOBALES ---
+        const screens = { loading: document.getElementById('loading-screen'), selection: document.getElementById('selection-screen'), userLogin: document.getElementById('user-login-screen'), tpeLogin: document.getElementById('tpe-login-screen'), userApp: document.getElementById('user-app-screen'), tpeApp: document.getElementById('tpe-app-screen'), admin: document.getElementById('admin-screen') };
+        let currentUser = null;
+        let tpeSession = null, tpeAmountString = '0';
+        const [tpeDisplay, tpeAmountStep, tpeCustomerStep] = [document.getElementById('tpe-display'), document.getElementById('tpe-amount-step'), document.getElementById('tpe-customer-step')];
+
+        // --- NAVIGATION ---
+        const showScreen = name => Object.values(screens).forEach(s => s.classList.add('hidden')) || screens[name].classList.remove('hidden');
+        document.getElementById('goto-user-login-btn').addEventListener('click', () => showScreen('userLogin'));
+        document.getElementById('goto-tpe-login-btn').addEventListener('click', () => showScreen('tpeLogin'));
+        document.getElementById('back-to-selection-from-user-btn').addEventListener('click', () => showScreen('selection'));
+        document.getElementById('back-to-selection-from-tpe-btn').addEventListener('click', () => showScreen('selection'));
+        document.getElementById('goto-admin-btn').addEventListener('click', () => { showScreen('admin'); loadAllAccounts(); });
+        document.getElementById('back-to-user-app-btn').addEventListener('click', () => showScreen('userApp'));
+        document.getElementById('logout-btn').addEventListener('click', () => auth.signOut());
+        document.getElementById('tpe-logout-btn').addEventListener('click', () => { tpeSession = null; showScreen('selection'); });
+
+        // --- AUTHENTIFICATION ---
+        auth.onAuthStateChanged(async user => {
+            currentUser = user;
+            if (user) {
+                showScreen('userApp');
+                document.getElementById('user-uid').textContent = user.uid;
+                
+                db.ref(`comptes/${user.uid}`).on('value', snap => {
+                    if (snap.exists()) {
+                        document.getElementById('solde').textContent = snap.val().solde.toFixed(2);
+                    } else {
+                        db.ref(`comptes/${user.uid}`).set({ proprietaire: user.email, solde: 100 });
+                    }
+                });
+
+                const adminSnap = await db.ref(`admins/${user.uid}`).get();
+                document.getElementById('goto-admin-btn').classList.toggle('hidden', !adminSnap.exists());
+
+            } else {
+                Object.values(screens).forEach(s => s.classList.add('hidden'));
+                showScreen('selection');
+                document.getElementById('goto-admin-btn').classList.add('hidden');
+            }
+            screens.loading.classList.add('hidden');
+        });
+
+        document.getElementById('login-btn').addEventListener('click', () => {
+            const [email, pass, err, btn] = [document.getElementById('email').value, document.getElementById('password').value, document.getElementById('error-message'), document.getElementById('login-btn')];
+            if (!email || !pass) { err.textContent = "Champs requis."; return; }
+            err.textContent = ''; btn.disabled = true; btn.textContent = "Vérification...";
+            auth.signInWithEmailAndPassword(email, pass)
+                .catch(e => (e.code === 'auth/user-not-found' || e.code === 'auth/wrong-password') ? auth.createUserWithEmailAndPassword(email, pass) : Promise.reject(e))
+                .catch(e => err.textContent = "Erreur: " + e.message).finally(() => { btn.disabled = false; btn.textContent = "Se connecter / S'inscrire"; });
+        });
+
+        // --- LOGIQUE TPE ---
+        document.getElementById('tpe-login-btn').addEventListener('click', async () => {
+            const tpeId = document.getElementById('tpe-id').value.trim().toLowerCase();
+            const errorP = document.getElementById('tpe-login-error');
+            if (!tpeId) { errorP.textContent = "ID du terminal requis."; return; }
+            errorP.textContent = "Vérification...";
+            try {
+                const snap = await db.ref(`tpe_devices/${tpeId}`).get();
+                if (snap.exists()) {
+                    tpeSession = { tpeId, linkedAccountUID: snap.val().linkedAccountUID };
+                    document.getElementById('tpe-app-title').textContent = `TPE : ${tpeId}`;
+                    errorP.textContent = "";
+                    showScreen('tpeApp');
+                } else {
+                    errorP.textContent = `Terminal "${tpeId}" introuvable.`;
+                }
+            } catch (error) {
+                errorP.textContent = "Erreur de connexion. Vérifiez les règles de sécurité.";
+                console.error("TPE Login Error:", error);
+            }
+        });
+
+        document.querySelector('#tpe-amount-step .numpad').addEventListener('click', e => {
+            if (e.target.tagName !== 'BUTTON') return;
+            const key = e.target.textContent;
+            if (key === 'C') tpeAmountString = '0';
+            else if (tpeAmountString === '0' && key !== '.') tpeAmountString = key;
+            else if (!tpeAmountString.includes('.') || key !== '.') tpeAmountString += key;
+            if (tpeAmountString.length > 8) tpeAmountString = tpeAmountString.slice(0, 8);
+            tpeDisplay.textContent = tpeAmountString;
+        });
+
+        document.getElementById('tpe-validate-amount-btn').addEventListener('click', () => {
+            if (parseFloat(tpeAmountString) > 0) {
+                document.getElementById('tpe-confirm-amount').textContent = parseFloat(tpeAmountString).toFixed(2);
+                tpeAmountStep.classList.add('hidden'); tpeCustomerStep.classList.remove('hidden');
+            }
+        });
+        document.getElementById('tpe-back-to-amount-btn').addEventListener('click', () => { tpeCustomerStep.classList.add('hidden'); tpeAmountStep.classList.remove('hidden'); });
+
+        document.getElementById('tpe-charge-btn').addEventListener('click', async e => {
+            const customerUid = document.getElementById('tpe-customer-uid').value.trim();
+            const amount = parseFloat(tpeAmountString);
+            const statusP = document.getElementById('tpe-charge-status');
+            if (!customerUid) { statusP.textContent = "UID du client requis."; return; }
+            if (customerUid === tpeSession.linkedAccountUID) { statusP.textContent = "Virement à soi-même interdit."; return; }
+            
+            const btn = e.target;
+            btn.disabled = true; statusP.textContent = "Vérification...";
+            const customerRef = db.ref(`comptes/${customerUid}`), businessRef = db.ref(`comptes/${tpeSession.linkedAccountUID}`);
+            const customerSnap = await customerRef.get();
+            if (!customerSnap.exists()) { statusP.textContent = "Client introuvable."; btn.disabled = false; return; }
+            
+            customerRef.transaction(data => (data && data.solde - amount >= -10) ? (data.solde -= amount, data) : undefined, (error, committed) => {
+                if (error) { statusP.textContent = "Erreur technique."; } 
+                else if (!committed) { statusP.textContent = "Solde du client insuffisant."; } 
+                else {
+                    businessRef.transaction(data => (data && (data.solde += amount), data));
+                    statusP.textContent = `Paiement de ${amount.toFixed(2)}€ réussi !`;
+                    setTimeout(() => {
+                         tpeCustomerStep.classList.add('hidden'); tpeAmountStep.classList.remove('hidden');
+                         tpeDisplay.textContent = '0'; tpeAmountString = '0'; statusP.textContent = '';
+                         document.getElementById('tpe-customer-uid').value = '';
+                    }, 2000);
+                }
+                btn.disabled = false;
+            });
+        });
+        
+        // --- VIREMENTS CLASSIQUES ---
+        document.getElementById('transfer-btn').addEventListener('click', async () => {
+            const [recipientUid, amount, statusP, payerUid] = [document.getElementById('transfer-recipient-uid').value.trim(), parseFloat(document.getElementById('transfer-amount').value), document.getElementById('transfer-status'), currentUser.uid];
+            if (!recipientUid || !amount || amount <= 0 || recipientUid === payerUid) { statusP.textContent = "Données invalides."; return; }
+            
+            const payerRef = db.ref(`comptes/${payerUid}`), recipientRef = db.ref(`comptes/${recipientUid}`);
+            const recipientSnap = await recipientRef.get();
+            if (!recipientSnap.exists()) { statusP.textContent = "Destinataire introuvable."; return; }
+
+            payerRef.transaction(data => (data && data.solde - amount >= -10) ? (data.solde -= amount, data) : undefined, (error, committed) => {
+                if (error) statusP.textContent = "Erreur technique.";
+                else if (!committed) statusP.textContent = "Solde insuffisant (découvert max -10€).";
+                else {
+                    recipientRef.transaction(data => (data && (data.solde += amount), data));
+                    statusP.textContent = `Virement de ${amount.toFixed(2)}€ réussi !`;
+                }
+            });
+        });
+
+        // --- FONCTIONS ADMIN ---
+        const loadAllAccounts = () => {
+            const list = document.getElementById('accounts-list');
+            db.ref('comptes').on('value', snap => {
+                list.innerHTML = '';
+                if (!snap.exists()) {
+                    list.innerHTML = '<p>Aucun compte trouvé.</p>';
+                    return;
+                }
+                snap.forEach(childSnap => {
+                    const uid = childSnap.key;
+                    const data = childSnap.val();
+                    const li = document.createElement('li');
+                    li.innerHTML = `
+                        <span>${data.proprietaire}<br><code>${uid}</code></span>
+                        <span class="solde">${data.solde.toFixed(2)} €</span>
+                    `;
+                    list.appendChild(li);
+                });
+            }, error => {
+                list.innerHTML = '<p class="error">Accès refusé. Vérifiez les règles de la base de données.</p>';
+                console.error("Admin Load Accounts Error:", error);
+            });
+        };
+
+        const handleAdminAction = (isAdding) => {
+            const [targetUid, amount, statusP] = [document.getElementById('admin-target-uid').value.trim(), parseFloat(document.getElementById('admin-amount').value), document.getElementById('admin-status')];
+            if (!targetUid || !amount || amount <= 0) { statusP.textContent = "Champs requis."; return; }
+            statusP.textContent = "Opération en cours...";
+            db.ref(`comptes/${targetUid}`).transaction(data => {
+                if (data) {
+                    data.solde = isAdding ? data.solde + amount : data.solde - amount;
+                }
+                return data;
+            }, (error, committed) => {
+                if (error) { statusP.textContent = "Action échouée: Erreur technique."; }
+                else if (!committed) { statusP.textContent = "Action échouée: Utilisateur introuvable."; }
+                else { statusP.textContent = "Action réussie !"; }
+            });
+        };
+        document.getElementById('admin-add-btn').addEventListener('click', () => handleAdminAction(true));
+        document.getElementById('admin-remove-btn').addEventListener('click', () => handleAdminAction(false));
+    });
+    </script>
+</body>
+</html>
